@@ -3,6 +3,8 @@ from database import get_conn, serialize_rows, _cache
 
 router = APIRouter(prefix="/likes", tags=["likes"])
 
+_user_likes_cache: dict[str, dict] = {}
+
 
 @router.get("/friends/{uid}/{item_type}/{item_id}")
 def friends_who_liked(uid: str, item_type: str, item_id: int):
@@ -60,12 +62,24 @@ def toggle_like(uid: str, item_type: str, item_id: int):
         conn.close()
 
     _cache.pop(f"recs_{item_type}_{uid}", None)
+    _user_likes_cache.pop(uid, None)
+    from routers.cross import _graph_cache
+    for key in list(_graph_cache.keys()):
+        if key[0] == uid:
+            _graph_cache.pop(key, None)
+    from routers.users import _social_cache
+    for key in list(_social_cache.keys()):
+        if key[0] == uid:
+            _social_cache.pop(key, None)
 
     return {"liked": liked}
 
 
 @router.get("/{uid}")
 def get_user_likes(uid: str):
+    if uid in _user_likes_cache:
+        return _user_likes_cache[uid]
+
     conn = get_conn()
     try:
         with conn.cursor() as cur:
@@ -94,4 +108,6 @@ def get_user_likes(uid: str):
             games = serialize_rows([dict(r) for r in cur.fetchall()])
     finally:
         conn.close()
-    return {"tracks": tracks, "movies": movies, "games": games}
+    result = {"tracks": tracks, "movies": movies, "games": games}
+    _user_likes_cache[uid] = result
+    return result

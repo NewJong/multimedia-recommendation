@@ -66,6 +66,9 @@ def _substring_match(q: str, tracks: list, movies: list, games: list):
     )
 
 
+_ai_cache: dict[str, dict] = {}
+
+
 def _embedding_match(q: str, tables: tuple[str, ...], top_per_domain: int = 9):
     if not tables:
         return {}
@@ -110,7 +113,11 @@ async def search(body: SearchBody):
         sub_t, sub_m, sub_g = _substring_match(q, tracks, movies, games)
 
         sparse_map = {"tracks": sub_t, "movies": sub_m, "games": sub_g}
-        sparse_tables = tuple(t for t, hits in sparse_map.items() if len(hits) < SPARSE_THRESHOLD)
+        is_vibe_query = len(q.split()) >= 3
+        if is_vibe_query:
+            sparse_tables = tuple(t for t, hits in sparse_map.items() if len(hits) < SPARSE_THRESHOLD)
+        else:
+            sparse_tables = tuple(t for t, hits in sparse_map.items() if 0 < len(hits) < SPARSE_THRESHOLD)
 
         emb: dict[str, list] = {}
         if sparse_tables:
@@ -130,6 +137,10 @@ async def search(body: SearchBody):
             "games":       merge(sub_g, emb.get("games", [])),
             "explanation": None,
         }
+
+    cache_key = q.lower()
+    if cache_key in _ai_cache:
+        return _ai_cache[cache_key]
 
     if not _HAS_ANTHROPIC:
         raise HTTPException(status_code=503, detail="anthropic package not installed")
@@ -173,12 +184,14 @@ async def search(body: SearchBody):
     tid = set(result.get("t", []))
     mid = set(result.get("m", []))
     gid = set(result.get("g", []))
-    return {
+    response = {
         "tracks":      [t for t in tracks if t["id"] in tid],
         "movies":      [m for m in movies if m["id"] in mid],
         "games":       [g for g in games  if g["id"] in gid],
         "explanation": result.get("e"),
     }
+    _ai_cache[cache_key] = response
+    return response
 
 
 @router.get("/music/track")

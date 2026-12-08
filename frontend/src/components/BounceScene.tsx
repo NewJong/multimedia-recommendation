@@ -46,7 +46,7 @@ export default function BounceScene() {
 
   useEffect(() => {
     Promise.all([
-      cachedFetch<any[]>('catalog:tracks', `${API_BASE}/tracks`).catch(() => []),
+      cachedFetch<any[]>('catalog:tracks:v2', `${API_BASE}/tracks`).catch(() => []),
       cachedFetch<any[]>('catalog:movies', `${API_BASE}/movies`).catch(() => []),
       cachedFetch<any[]>('catalog:games',  `${API_BASE}/games`).catch(() => []),
     ]).then(([tracks, movies, games]) => {

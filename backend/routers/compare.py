@@ -9,6 +9,21 @@ from anthropic import Anthropic
 router = APIRouter(prefix="/compare", tags=["compare"])
 _client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
+_insight_cache: dict[tuple[str, str], dict] = {}
+
+
+def _compat_via_idf(likes1: dict[str, set[int]], likes2: dict[str, set[int]], games, movies, tracks) -> int:
+    from routers.users import _get_idf_index, _build_user_vector
+    bundle = _get_idf_index(games, movies, tracks)
+    vec1, _ = _build_user_vector(likes1, bundle)
+    vec2, _ = _build_user_vector(likes2, bundle)
+    norm1 = float(np.linalg.norm(vec1))
+    norm2 = float(np.linalg.norm(vec2))
+    if norm1 == 0 or norm2 == 0:
+        return 0
+    sim = float(np.dot(vec1, vec2) / (norm1 * norm2))
+    return round(sim * 100)
+
 
 def _likes_by_type(uid: str) -> dict[str, set[int]]:
     conn = get_conn(); cur = conn.cursor()
@@ -148,6 +163,10 @@ def get_insight(uid1: str, uid2: str):
     if uid1 == uid2:
         raise HTTPException(status_code=400, detail="Same user")
 
+    cache_key = (uid1, uid2)
+    if cache_key in _insight_cache:
+        return _insight_cache[cache_key]
+
     games  = cached_query("games",  "SELECT * FROM games  ORDER BY rating DESC")
     movies = cached_query("movies", "SELECT * FROM movies ORDER BY rating DESC, vote_count DESC")
     tracks = cached_query("tracks", "SELECT * FROM tracks ORDER BY listeners DESC")
@@ -179,7 +198,7 @@ def get_insight(uid1: str, uid2: str):
 
     tags1 = _top_tags(likes1, games, movies, tracks)
     tags2 = _top_tags(likes2, games, movies, tracks)
-    compatibility = _cosine(tags1, tags2)
+    compatibility = _compat_via_idf(likes1, likes2, games, movies, tracks)
 
     total1 = sum(len(v) for v in likes1.values())
     total2 = sum(len(v) for v in likes2.values())
@@ -236,7 +255,7 @@ Start directly, no intro words. Casual tone, specific not generic, no bullet poi
     insight = msg.content[0].text.strip()
     insight = re.sub(r'^[\w]+[—–:]\s*', '', insight)
 
-    return {
+    response = {
         "insight": insight,
         "compatibility": compatibility,
         "name1": name1,
@@ -250,3 +269,5 @@ Start directly, no intro words. Casual tone, specific not generic, no bullet poi
         "tags1": [t.title() for t in tags1[:6]],
         "tags2": [t.title() for t in tags2[:6]],
     }
+    _insight_cache[cache_key] = response
+    return response

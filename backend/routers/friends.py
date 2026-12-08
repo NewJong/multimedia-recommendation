@@ -4,6 +4,22 @@ from database import get_conn
 
 router = APIRouter(prefix="/friends", tags=["friends"])
 
+_requests_cache: dict[str, list] = {}
+_friends_cache: dict[str, list] = {}
+
+
+def _bust_caches(*uids: str):
+    for u in uids:
+        _requests_cache.pop(u, None)
+        _friends_cache.pop(u, None)
+    try:
+        from routers.users import _social_cache
+        for key in list(_social_cache.keys()):
+            if key[0] in uids:
+                _social_cache.pop(key, None)
+    except Exception:
+        pass
+
 
 @router.get("/{uid}/status/{other_uid}")
 def friend_status(uid: str, other_uid: str):
@@ -22,6 +38,9 @@ def friend_status(uid: str, other_uid: str):
 
 @router.get("/{uid}/requests")
 def get_friend_requests(uid: str):
+    if uid in _requests_cache:
+        return _requests_cache[uid]
+
     conn = get_conn(); cur = conn.cursor()
     cur.execute("""
         SELECT u.firebase_uid, u.name, u.email, u.photo_url, fr.created_at
@@ -37,11 +56,15 @@ def get_friend_requests(uid: str):
             row["created_at"] = row["created_at"].isoformat()
         result.append(row)
     cur.close(); conn.close()
+    _requests_cache[uid] = result
     return result
 
 
 @router.get("/{uid}")
 def get_friends(uid: str):
+    if uid in _friends_cache:
+        return _friends_cache[uid]
+
     conn = get_conn(); cur = conn.cursor()
     cur.execute("""
         SELECT u.firebase_uid, u.name, u.email, u.photo_url
@@ -53,6 +76,7 @@ def get_friends(uid: str):
     """, (uid, uid, uid))
     rows = [dict(r) for r in cur.fetchall()]
     cur.close(); conn.close()
+    _friends_cache[uid] = rows
     return rows
 
 
@@ -69,6 +93,7 @@ def send_request(uid: str, to_uid: str):
                 RETURNING id
             """, (to_uid, uid))
             if cur.fetchone():
+                _bust_caches(uid, to_uid)
                 return {"status": "friends"}
             cur.execute(
                 "INSERT INTO friend_requests (from_uid, to_uid) VALUES (%s, %s) ON CONFLICT DO NOTHING",
@@ -76,6 +101,7 @@ def send_request(uid: str, to_uid: str):
             )
     finally:
         conn.close()
+    _bust_caches(uid, to_uid)
     return {"status": "pending_sent"}
 
 
@@ -87,6 +113,7 @@ def accept_request(uid: str, from_uid: str):
         WHERE from_uid = %s AND to_uid = %s AND status = 'pending'
     """, (from_uid, uid))
     conn.commit(); cur.close(); conn.close()
+    _bust_caches(uid, from_uid)
     return {"status": "friends"}
 
 
@@ -98,4 +125,5 @@ def remove_friend(uid: str, other_uid: str):
         WHERE (from_uid=%s AND to_uid=%s) OR (from_uid=%s AND to_uid=%s)
     """, (uid, other_uid, other_uid, uid))
     conn.commit(); cur.close(); conn.close()
+    _bust_caches(uid, other_uid)
     return {"status": "none"}

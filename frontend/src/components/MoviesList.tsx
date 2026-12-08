@@ -88,7 +88,7 @@ export default function MoviesList() {
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const { uid } = useAuth();
   const { likedIds, toggleLike } = useLikes('movie', uid);
-  const [sortTab, setSortTab] = useState<SortTab>('popular');
+  const [sortTab, setSortTab] = useState<SortTab>('toprated');
   const { recs, loading: recsLoading } = useRecommendations<Movie & { _score: number; _matched_tags?: string[] }>('movie', uid);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 

@@ -87,6 +87,7 @@ _USER_TAG_FIELDS = {
 }
 
 _idf_cache: dict = {}
+_social_cache: dict[tuple[str, int], dict] = {}
 
 
 def _get_idf_index(games, movies, tracks):
@@ -230,6 +231,10 @@ def _rank_with_compat(
 
 @router.get("/social/{uid}")
 def social_panel(uid: str, suggested_limit: int = Query(8, ge=1, le=30)):
+    cache_key = (uid, suggested_limit)
+    if cache_key in _social_cache:
+        return _social_cache[cache_key]
+
     games  = cached_query("games",  "SELECT * FROM games  ORDER BY rating DESC")
     movies = cached_query("movies", "SELECT * FROM movies ORDER BY rating DESC, vote_count DESC")
     tracks = cached_query("tracks", "SELECT * FROM tracks ORDER BY listeners DESC")
@@ -295,7 +300,9 @@ def social_panel(uid: str, suggested_limit: int = Query(8, ge=1, le=30)):
     finally:
         cur.close(); conn.close()
 
-    return {"friends": friends, "suggested": suggested}
+    result = {"friends": friends, "suggested": suggested}
+    _social_cache[cache_key] = result
+    return result
 
 
 @router.get("/{uid}")

@@ -14,13 +14,33 @@ from routers import content, users, likes, friends, search, recommendations, com
 async def lifespan(app: FastAPI):
     def warmup():
         try:
+            from database import warm_pool
+            warm_pool()
+            print("[startup] database pool warmed")
+        except Exception as e:
+            print(f"[startup] database warmup failed: {e}")
+        try:
             from routers.search import _get_st_model
             _get_st_model()
             print("[startup] sentence-transformer warmed")
         except Exception as e:
             print(f"[startup] embedding warmup failed: {e}")
 
+    def keep_db_awake():
+        import time
+        from database import get_conn
+        while True:
+            time.sleep(240)
+            try:
+                conn = get_conn()
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1")
+                conn.close()
+            except Exception:
+                pass
+
     Thread(target=warmup, daemon=True).start()
+    Thread(target=keep_db_awake, daemon=True).start()
     yield
 
 

@@ -31,6 +31,22 @@ DISPLAY_BASELINE = 0.50
 DISPLAY_SCALE    = 2.0
 
 _cross_cache: dict = {}
+_graph_cache: dict = {}
+
+
+_columns_cache: dict[str, str] = {}
+
+
+def _columns_without_embedding(cur, table: str, alias: str) -> str:
+    if table not in _columns_cache:
+        cur.execute(
+            """SELECT column_name FROM information_schema.columns
+               WHERE table_name = %s AND column_name <> 'embedding'
+               ORDER BY ordinal_position""",
+            (table,),
+        )
+        _columns_cache[table] = ", ".join(f'{alias}."{r["column_name"]}"' for r in cur.fetchall())
+    return _columns_cache[table]
 
 
 def _calibrate(raw: float) -> int:
@@ -166,8 +182,23 @@ def _node_payload(row: dict, item_type: str, is_liked: bool) -> dict:
     }
 
 
+def _attach_explanations(nodes: list, edges: list, edge_keys: list) -> dict:
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cached = _fetch_cached_explanations(cur, edge_keys)
+    finally:
+        conn.close()
+    out_edges = [dict(e, explanation=cached.get(key)) for e, key in zip(edges, edge_keys)]
+    return {"nodes": nodes, "edges": out_edges}
+
+
 @router.get("/graph/{uid}")
 def discover_graph(uid: str, k: int = Query(1, ge=1, le=3)):
+    hit = _graph_cache.get((uid, k))
+    if hit:
+        return _attach_explanations(hit["nodes"], hit["edges"], hit["edge_keys"])
+
     conn = get_conn()
     try:
         with conn.cursor() as cur:
@@ -202,21 +233,41 @@ def discover_graph(uid: str, k: int = Query(1, ge=1, le=3)):
             edges: list[dict] = []
             edge_keys: list[tuple] = []
 
+            pools: dict[tuple, list[dict]] = {}
+            for a_type, a_table in TABLE.items():
+                if not any(a["_item_type"] == a_type for a in anchors):
+                    continue
+                for other_type, other_table in TABLE.items():
+                    if other_type == a_type:
+                        continue
+                    cur.execute(f"""
+                        SELECT a.anchor_id AS _anchor_id, r.*,
+                               1 - (r.embedding <=> a.embedding) AS _semantic
+                        FROM (
+                            SELECT x.id AS anchor_id, x.embedding
+                            FROM {a_table} x
+                            JOIN likes l ON l.item_id = x.id AND l.item_type = %s
+                            WHERE l.user_uid = %s AND x.embedding IS NOT NULL
+                        ) a
+                        CROSS JOIN LATERAL (
+                            SELECT * FROM {other_table} o
+                            WHERE o.embedding IS NOT NULL
+                            ORDER BY o.embedding <=> a.embedding
+                            LIMIT %s
+                        ) r
+                        ORDER BY a.anchor_id, r.embedding <=> a.embedding
+                    """, (a_type, uid, k * POOL_MULT))
+                    for r in cur.fetchall():
+                        row = dict(r)
+                        pools.setdefault((a_type, row.pop("_anchor_id"), other_type), []).append(row)
+
             for a in anchors:
                 a_type = a["_item_type"]
                 a_id   = a["id"]
-                a_vec  = a["embedding"]
                 a_tags = _collect_tags(a, a_type)
 
-                for other_type, other_table in [(t, TABLE[t]) for t in TABLE if t != a_type]:
-                    cur.execute(f"""
-                        SELECT *, 1 - (embedding <=> %s::vector) AS _semantic
-                        FROM {other_table}
-                        WHERE embedding IS NOT NULL
-                        ORDER BY embedding <=> %s::vector
-                        LIMIT %s
-                    """, (a_vec, a_vec, k * POOL_MULT))
-                    pool = [dict(r) for r in cur.fetchall()]
+                for other_type in [t for t in TABLE if t != a_type]:
+                    pool = pools.get((a_type, a_id, other_type), [])
 
                     scored: list[tuple[float, dict, list[str]]] = []
                     for r in pool:
@@ -241,13 +292,12 @@ def discover_graph(uid: str, k: int = Query(1, ge=1, le=3)):
                         })
                         edge_keys.append((a_type, a_id, other_type, r_id))
 
-            cached = _fetch_cached_explanations(cur, edge_keys)
-            for i, key in enumerate(edge_keys):
-                edges[i]["explanation"] = cached.get(key)
     finally:
         conn.close()
 
-    return {"nodes": list(nodes.values()), "edges": edges}
+    node_list = list(nodes.values())
+    _graph_cache[(uid, k)] = {"nodes": node_list, "edges": edges, "edge_keys": edge_keys}
+    return _attach_explanations(node_list, edges, edge_keys)
 
 
 class _ExplainPair(BaseModel):
@@ -342,11 +392,12 @@ def cross_recommendations(anchor_type: str, anchor_id: int, k: int = Query(5, ge
 
             for other in other_types:
                 other_table = TABLE[other]
+                cols = _columns_without_embedding(cur, other_table, "o")
                 cur.execute(f"""
-                    SELECT *, 1 - (embedding <=> %s::vector) AS _semantic
-                    FROM {other_table}
-                    WHERE embedding IS NOT NULL
-                    ORDER BY embedding <=> %s::vector
+                    SELECT {cols}, 1 - (o.embedding <=> %s::vector) AS _semantic
+                    FROM {other_table} o
+                    WHERE o.embedding IS NOT NULL
+                    ORDER BY o.embedding <=> %s::vector
                     LIMIT %s
                 """, (anchor_vec, anchor_vec, k * POOL_MULT))
                 pool = [dict(r) for r in cur.fetchall()]

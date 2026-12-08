@@ -66,7 +66,10 @@ function TrackCard({ t, index, liked, onToggle, recMeta }: { t: Track; index: nu
       )}
 
       <h3 className="text-white text-sm font-semibold leading-tight line-clamp-1 group-hover:text-violet-300 transition-colors">{t.name}</h3>
-      <p className="text-zinc-400 text-xs mt-0.5 line-clamp-1">{t.artist}</p>
+      <p className="text-zinc-400 text-xs mt-0.5 line-clamp-1">
+        {t.artist}
+        {recMeta && fmtCompact(t.listeners) && <span className="text-zinc-600"> · {fmtCompact(t.listeners)} listeners</span>}
+      </p>
       {recMeta ? (
         <p className="text-xs mt-0.5 flex items-center gap-1.5 flex-wrap">
           <span className="text-violet-400 font-semibold">✦ {recMeta.score}%</span>
@@ -83,7 +86,7 @@ type SortTab = 'popular' | 'trending' | 'new' | 'foryou';
 
 const SORT_TABS: { key: SortTab; label: string }[] = [
   { key: 'popular',  label: 'Popular' },
-  { key: 'trending', label: 'Trending' },
+  { key: 'trending', label: 'Top Rated' },
   { key: 'new',      label: 'New' },
   { key: 'foryou',   label: '✦ For You' },
 ];
@@ -91,12 +94,12 @@ const SORT_TABS: { key: SortTab; label: string }[] = [
 const PAGE_SIZE = 20;
 
 export default function TracksList() {
-  const cachedTracks = cacheGet<Track[]>('catalog:tracks');
+  const cachedTracks = cacheGet<Track[]>('catalog:tracks:v2');
   const [tracks, setTracks] = useState<Track[]>(cachedTracks ?? []);
   const [loading, setLoading] = useState(cachedTracks === null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [selectedGenres, setSelectedGenres] = useState<string[]>(['Jazz', 'Metal', 'Pop']);
   const { uid } = useAuth();
   const { likedIds, toggleLike } = useLikes('track', uid);
   const [sortTab, setSortTab] = useState<SortTab>('popular');
@@ -105,7 +108,7 @@ export default function TracksList() {
 
   useEffect(() => {
     if (cachedTracks !== null) return;  
-    cachedFetch<Track[]>('catalog:tracks', `${API_BASE}/tracks`)
+    cachedFetch<Track[]>('catalog:tracks:v2', `${API_BASE}/tracks`)
       .then(setTracks)
       .catch(() => setError('Backend offline — run: uvicorn main:app --reload'))
       .finally(() => setLoading(false));

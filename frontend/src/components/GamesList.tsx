@@ -80,7 +80,10 @@ function GameCard({ g, index, liked, onToggle, recMeta }: { g: Game; index: numb
         )}
       </div>
       <h3 className="text-white text-sm font-semibold leading-tight line-clamp-1 group-hover:text-emerald-300 transition-colors">{g.title}</h3>
-      <p className="text-zinc-500 text-xs mt-0.5">{g.release_year || '—'}</p>
+      <p className="text-zinc-500 text-xs mt-0.5 truncate">
+        {g.release_year || '—'}
+        {recMeta && g.developers.length > 0 && <> · <span className="text-zinc-600">{g.developers[0]}</span></>}
+      </p>
       {recMeta ? (
         <p className="text-xs mt-0.5 flex items-center gap-1.5 flex-wrap">
           <span className="text-emerald-400 font-semibold">✦ {recMeta.score}%</span>
@@ -112,7 +115,7 @@ export default function GamesList() {
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const { uid } = useAuth();
   const { likedIds, toggleLike } = useLikes('game', uid);
-  const [sortTab, setSortTab] = useState<SortTab>('popular');
+  const [sortTab, setSortTab] = useState<SortTab>('new');
   const { recs, loading: recsLoading } = useRecommendations<Game & { _score: number; _matched_tags?: string[] }>('game', uid);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 

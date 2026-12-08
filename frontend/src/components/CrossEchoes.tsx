@@ -168,7 +168,7 @@ export default function CrossEchoes({ anchorType, anchorId }: { anchorType: Item
         </h2>
         <span className="text-cyan-400/70 text-lg leading-none">✦</span>
       </div>
-      <p className="text-zinc-500 text-sm mb-6">The closest experiential matches across media — same vibe, different form.</p>
+      <p className="text-zinc-500 text-sm mb-6">The closest experiential matches across media – same vibe, different form.</p>
 
       {loading && (
         <div className="space-y-8">
